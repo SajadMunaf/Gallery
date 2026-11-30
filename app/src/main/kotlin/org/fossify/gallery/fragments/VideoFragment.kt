@@ -596,7 +596,7 @@ class VideoFragment : ViewPagerFragment(), TextureView.SurfaceTextureListener,
 
     private fun handleDoubleTap(x: Float) {
         val viewWidth = mView.width
-        val instantWidth = viewWidth / 7
+        val instantWidth = viewWidth / 3
         when {
             x <= instantWidth -> doSkip(false)
             x >= viewWidth - instantWidth -> doSkip(true)
