@@ -487,7 +487,7 @@ open class VideoPlayerActivity : BaseViewerActivity(), SeekBar.OnSeekBarChangeLi
     }
 
     private fun handleDoubleTap(x: Float) {
-        val instantWidth = mScreenWidth / 7
+        val instantWidth = mScreenWidth / 3
         when {
             x <= instantWidth -> doSkip(false)
             x >= mScreenWidth - instantWidth -> doSkip(true)
