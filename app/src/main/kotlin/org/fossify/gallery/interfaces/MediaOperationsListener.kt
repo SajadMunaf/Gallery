@@ -11,4 +11,7 @@ interface MediaOperationsListener {
     fun selectedPaths(paths: ArrayList<String>)
 
     fun updateMediaGridDecoration(media: ArrayList<ThumbnailItem>)
+
+    // the files left the grid, drop them from the screen's own list too
+    fun forgetPaths(paths: Set<String>) {}
 }

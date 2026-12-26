@@ -35,11 +35,13 @@ import org.fossify.commons.extensions.containsNoMedia
 import org.fossify.commons.extensions.convertToBitmap
 import org.fossify.commons.extensions.doesThisOrParentHaveNoMedia
 import org.fossify.commons.extensions.getContrastColor
+import org.fossify.commons.extensions.getDoesFilePathExist
 import org.fossify.commons.extensions.getFilenameFromPath
 import org.fossify.commons.extensions.getProperBackgroundColor
 import org.fossify.commons.extensions.getTimeFormat
 import org.fossify.commons.extensions.handleDeletePasswordProtection
 import org.fossify.commons.extensions.handleLockedFolderOpening
+import org.fossify.commons.extensions.humanizePath
 import org.fossify.commons.extensions.isAStorageRootFolder
 import org.fossify.commons.extensions.isExternalStorageManager
 import org.fossify.commons.extensions.isGif
@@ -53,6 +55,7 @@ import org.fossify.commons.extensions.rescanPaths
 import org.fossify.commons.extensions.showErrorToast
 import org.fossify.commons.extensions.toast
 import org.fossify.commons.helpers.FAVORITES
+import org.fossify.commons.helpers.NOMEDIA
 import org.fossify.commons.helpers.SHOW_ALL_TABS
 import org.fossify.commons.helpers.SORT_BY_CUSTOM
 import org.fossify.commons.helpers.VIEW_TYPE_LIST
@@ -80,12 +83,14 @@ import org.fossify.gallery.extensions.emptyTheRecycleBin
 import org.fossify.gallery.extensions.favoritesDB
 import org.fossify.gallery.extensions.fixDateTaken
 import org.fossify.gallery.extensions.getShortcutImage
+import org.fossify.gallery.extensions.ignoresNoMedia
 import org.fossify.gallery.extensions.isThisOrParentFolderHidden
 import org.fossify.gallery.extensions.loadImage
 import org.fossify.gallery.extensions.mediaDB
 import org.fossify.gallery.extensions.removeNoMedia
 import org.fossify.gallery.extensions.showRecycleBinEmptyingDialog
 import org.fossify.gallery.extensions.tryCopyMoveFilesTo
+import org.fossify.gallery.extensions.updateDBMediaPath
 import org.fossify.gallery.helpers.DIRECTORY
 import org.fossify.gallery.helpers.FOLDER_MEDIA_CNT_BRACKETS
 import org.fossify.gallery.helpers.FOLDER_MEDIA_CNT_LINE
@@ -448,14 +453,26 @@ class DirectoryAdapter(
     }
 
     private fun hideFolder(path: String) {
+        // .nomedia does nothing for other apps in the camera and default folders, the files have to be renamed there
+        if (isRPlus() && activity.ignoresNoMedia(path)) {
+            val message = "${activity.humanizePath(path)}\n\n${activity.getString(R.string.hide_by_renaming_description)}"
+            ConfirmationDialog(activity, message) {
+                hideFilesInFolder(path)
+            }
+            return
+        }
+
         activity.addNoMedia(path) {
             if (config.shouldShowHidden) {
                 updateFolderNames()
             } else {
                 val affectedPositions = ArrayList<Int>()
                 val includedFolders = config.includedFolders
+                // .nomedia affects only this folder and its subfolders, comparing paths avoids reading the disk for every folder
+                val wasHidden = activity.getDoesFilePathExist("$path/$NOMEDIA")
                 val newDirs = dirs.filterIndexed { index, directory ->
-                    val removeDir = directory.path.doesThisOrParentHaveNoMedia(HashMap(), null) && !includedFolders.contains(directory.path)
+                    val isAffected = directory.path == path || directory.path.startsWith("$path/")
+                    val removeDir = wasHidden && isAffected && !includedFolders.contains(directory.path)
                     if (removeDir) {
                         affectedPositions.add(index)
                     }
@@ -473,6 +490,45 @@ class DirectoryAdapter(
                     finishActMode()
                     listener?.updateDirectories(newDirs)
                 }
+            }
+        }
+    }
+
+    // only the files which are directly in the folder, subfolders can be hidden on their own
+    private fun hideFilesInFolder(path: String) {
+        finishActMode()
+        activity.toast(R.string.hiding_files)
+        ensureBackgroundThread {
+            val changedPaths = ArrayList<String>()
+            var hiddenCount = 0
+            var hasFailed = false
+            val mediaFiles = File(path).listFiles()?.filter { it.isFile && !it.name.startsWith('.') && it.name.isMediaFile() }.orEmpty()
+            mediaFiles.forEach { file ->
+                var target = File(path, ".${file.name}")
+                // renaming onto an existing file would silently replace it
+                if (target.exists()) {
+                    target = activity.getAlternativeFile(target)
+                }
+
+                if (file.renameTo(target)) {
+                    activity.updateDBMediaPath(file.absolutePath, target.absolutePath)
+                    changedPaths.add(file.absolutePath)
+                    changedPaths.add(target.absolutePath)
+                    hiddenCount++
+                } else {
+                    hasFailed = true
+                }
+            }
+
+            activity.rescanPaths(changedPaths)
+            activity.runOnUiThread {
+                if (hasFailed) {
+                    activity.toast(org.fossify.commons.R.string.unknown_error_occurred)
+                } else {
+                    activity.toast(activity.getString(R.string.hidden_files_count, hiddenCount))
+                }
+
+                listener?.refreshItems()
             }
         }
     }

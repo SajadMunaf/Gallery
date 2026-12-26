@@ -107,3 +107,6 @@ fun String.isThisOrParentFolderHidden(): Boolean {
     }
     return false
 }
+
+// Android keeps generated preview images here, they look like duplicated photos and frozen videos
+fun String.isThumbnailsFolder() = "$this/".contains("/.thumbnails/", true)

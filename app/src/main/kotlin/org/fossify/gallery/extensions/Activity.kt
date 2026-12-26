@@ -45,6 +45,8 @@ import org.fossify.gallery.dialogs.PickDirectoryDialog
 import org.fossify.gallery.dialogs.ResizeMultipleImagesDialog
 import org.fossify.gallery.dialogs.ResizeWithPathDialog
 import org.fossify.gallery.helpers.DIRECTORY
+import org.fossify.gallery.dialogs.GrantAllFilesDialog
+import org.fossify.gallery.helpers.HIDDEN_ITEMS
 import org.fossify.gallery.helpers.RECYCLE_BIN
 import org.fossify.gallery.helpers.TEMP_FOLDER_NAME
 import org.fossify.gallery.models.DateTaken
@@ -301,7 +303,12 @@ fun BaseSimpleActivity.toggleFileVisibility(oldPath: String, hide: Boolean, call
         filename.substring(1, filename.length)
     }
 
-    val newPath = "$path/$filename"
+    var newPath = "$path/$filename"
+    // renaming onto an existing file would silently replace it
+    if (getDoesFilePathExist(newPath)) {
+        newPath = getAlternativeFile(File(newPath)).path
+    }
+
     renameFile(oldPath, newPath, false) { success, useAndroid30Way ->
         if (!success) {
             runOnUiThread {
@@ -969,6 +976,20 @@ fun Activity.handleExcludedFolderPasswordProtection(callback: () -> Unit) {
         }
     } else {
         callback()
+    }
+}
+
+fun BaseSimpleActivity.openHiddenItems() {
+    // without full storage access Android does not let us see hidden files
+    if (isRPlus() && !isExternalStorageManager()) {
+        GrantAllFilesDialog(this)
+    } else {
+        handleHiddenFolderPasswordProtection {
+            Intent(this, MediaActivity::class.java).apply {
+                putExtra(DIRECTORY, HIDDEN_ITEMS)
+                startActivity(this)
+            }
+        }
     }
 }
 

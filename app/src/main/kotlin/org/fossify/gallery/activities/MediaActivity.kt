@@ -80,6 +80,7 @@ import org.fossify.gallery.extensions.launchGesturePlayer
 import org.fossify.gallery.extensions.mediaDB
 import org.fossify.gallery.extensions.movePathsInRecycleBin
 import org.fossify.gallery.extensions.openPath
+import org.fossify.gallery.extensions.openHiddenItems
 import org.fossify.gallery.extensions.openRecycleBin
 import org.fossify.gallery.extensions.restoreRecycleBinPaths
 import org.fossify.gallery.extensions.showRecycleBinEmptyingDialog
@@ -96,10 +97,13 @@ import org.fossify.gallery.helpers.MAX_COLUMN_COUNT
 import org.fossify.gallery.helpers.MediaFetcher
 import org.fossify.gallery.helpers.PATH
 import org.fossify.gallery.helpers.PICKED_PATHS
+import org.fossify.gallery.helpers.PendingRemovals
+import org.fossify.gallery.helpers.HIDDEN_ITEMS
 import org.fossify.gallery.helpers.RECYCLE_BIN
 import org.fossify.gallery.helpers.SET_WALLPAPER_INTENT
 import org.fossify.gallery.helpers.SHOW_ALL
 import org.fossify.gallery.helpers.SHOW_FAVORITES
+import org.fossify.gallery.helpers.SHOW_HIDDEN_ITEMS
 import org.fossify.gallery.helpers.SHOW_RECYCLE_BIN
 import org.fossify.gallery.helpers.SHOW_TEMP_HIDDEN_DURATION
 import org.fossify.gallery.helpers.SKIP_AUTHENTICATION
@@ -123,6 +127,10 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
     private var mIsGetVideoIntent = false
     private var mIsGetAnyIntent = false
     private var mIsGettingMedia = false
+    private var mReloadRequested = false
+
+    @Volatile
+    private var mLoadGeneration = 0
     private var mAllowPickingMultiple = false
     private var mShowAll = false
     private var mLoadedInitialPhotos = false
@@ -172,6 +180,10 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
             return
         }
 
+        if (mPath == HIDDEN_ITEMS) {
+            mMedia = ArrayList()
+        }
+
         setupOptionsMenu()
         refreshMenuItems()
         storeStateVariables()
@@ -210,7 +222,7 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
         if (mStoredScrollHorizontally != config.scrollHorizontally) {
             mLoadedInitialPhotos = false
             binding.mediaGrid.adapter = null
-            getMedia()
+            reloadMedia()
         }
 
         if (mStoredShowFileTypes != config.showThumbnailFileTypes) {
@@ -249,6 +261,10 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
         binding.mediaEmptyTextPlaceholder2.setTextColor(getProperPrimaryColor())
         binding.mediaEmptyTextPlaceholder2.bringToFront()
 
+        if (mWasFullscreenViewOpen) {
+            removeGoneItems()
+        }
+
         // do not refresh Random sorted files after opening a fullscreen image and going Back
         val isRandomSorting = config.getFolderSorting(mPath) and SORT_BY_RANDOM != 0
         if (mMedia.isEmpty() || !isRandomSorting || (isRandomSorting && !mWasFullscreenViewOpen)) {
@@ -273,8 +289,13 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
         storeStateVariables()
         mLastMediaHandler.removeCallbacksAndMessages(null)
 
-        if (!mMedia.isEmpty()) {
+        if (!mMedia.isEmpty() || mPath == HIDDEN_ITEMS) {
             mCurrAsyncTask?.stopFetching()
+        }
+
+        if (mPath == HIDDEN_ITEMS && isFinishing) {
+            mLoadGeneration++
+            mMedia = ArrayList()
         }
     }
 
@@ -294,7 +315,7 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
 
     override fun onDestroy() {
         super.onDestroy()
-        if (config.showAll && !isChangingConfigurations) {
+        if (config.showAll && mPath != HIDDEN_ITEMS && !isChangingConfigurations) {
             config.temporarilyShowHidden = false
             config.tempSkipDeleteConfirmation = false
             config.tempSkipRecycleBin = false
@@ -310,7 +331,7 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
             binding.mediaMenu.closeSearch()
             true
         } else {
-            if (config.showAll) {
+            if (config.showAll && mPath != HIDDEN_ITEMS) {
                 appLockManager.lock()
             }
 
@@ -343,14 +364,16 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
             findItem(R.id.open_camera).isVisible = mShowAll
             findItem(R.id.about).isVisible = mShowAll
             findItem(R.id.create_new_folder).isVisible =
-                !mShowAll && mPath != RECYCLE_BIN && mPath != FAVORITES
+                !mShowAll && mPath != RECYCLE_BIN && mPath != FAVORITES && mPath != HIDDEN_ITEMS
+            findItem(R.id.open_hidden_items).isVisible =
+                mShowAll && !mIsGetImageIntent && !mIsGetVideoIntent && !mIsGetAnyIntent
             findItem(R.id.open_recycle_bin).isVisible = config.useRecycleBin && mPath != RECYCLE_BIN
 
-            findItem(R.id.temporarily_show_hidden).isVisible = !config.shouldShowHidden
+            findItem(R.id.temporarily_show_hidden).isVisible = !config.shouldShowHidden && mPath != HIDDEN_ITEMS
             findItem(R.id.stop_showing_hidden).isVisible =
-                (!isRPlus() || isExternalStorageManager()) && config.temporarilyShowHidden
+                (!isRPlus() || isExternalStorageManager()) && config.temporarilyShowHidden && mPath != HIDDEN_ITEMS
 
-            findItem(R.id.set_as_default_folder).isVisible = !isDefaultFolder
+            findItem(R.id.set_as_default_folder).isVisible = !isDefaultFolder && mPath != HIDDEN_ITEMS
             findItem(R.id.unset_as_default_folder).isVisible = isDefaultFolder
 
             val viewType = config.getFolderViewType(if (mShowAll) SHOW_ALL else mPath)
@@ -384,6 +407,7 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
                 R.id.group -> showGroupByDialog()
                 R.id.create_new_folder -> createNewFolder()
                 R.id.open_recycle_bin -> openRecycleBin()
+                R.id.open_hidden_items -> openHiddenItems()
                 R.id.temporarily_show_hidden -> tryToggleTemporarilyShowHidden()
                 R.id.stop_showing_hidden -> tryToggleTemporarilyShowHidden()
                 R.id.column_count -> changeColumnCount()
@@ -406,6 +430,7 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
                 putExtra(SKIP_AUTHENTICATION, shouldSkipAuthentication())
                 putExtra(PATH, item.path)
                 putExtra(SHOW_ALL, mShowAll)
+                putExtra(SHOW_HIDDEN_ITEMS, mPath == HIDDEN_ITEMS)
                 putExtra(SLIDESHOW_START_ON_ENTER, true)
                 startActivity(this)
             }
@@ -427,7 +452,7 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
             mStoredMarkFavoriteItems = markFavoriteItems
             mStoredThumbnailSpacing = thumbnailSpacing
             mStoredRoundedCorners = fileRoundedCorners
-            mShowAll = showAll && mPath != RECYCLE_BIN
+            mShowAll = showAll && mPath != RECYCLE_BIN && mPath != HIDDEN_ITEMS
         }
     }
 
@@ -464,6 +489,7 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
             val dirName = when (mPath) {
                 FAVORITES -> getString(org.fossify.commons.R.string.favorites)
                 RECYCLE_BIN -> getString(org.fossify.commons.R.string.recycle_bin)
+                HIDDEN_ITEMS -> getString(R.string.hidden_items)
                 config.OTGPath -> getString(org.fossify.commons.R.string.usb)
                 else -> getHumanizedFilename(mPath)
             }
@@ -569,7 +595,7 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
         ChangeSortingDialog(this, false, true, mPath) {
             mLoadedInitialPhotos = false
             binding.mediaGrid.adapter = null
-            getMedia()
+            reloadMedia()
         }
     }
 
@@ -578,7 +604,7 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
             mLoadedInitialPhotos = false
             binding.mediaRefreshLayout.isRefreshing = true
             binding.mediaGrid.adapter = null
-            getMedia()
+            reloadMedia()
         }
     }
 
@@ -635,7 +661,7 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
         ChangeGroupingDialog(this, mPath) {
             mLoadedInitialPhotos = false
             binding.mediaGrid.adapter = null
-            getMedia()
+            reloadMedia()
         }
     }
 
@@ -652,12 +678,41 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
         }
     }
 
+    // files deleted or hidden in the fullscreen view should leave the grid now, not after the next full scan
+    private fun removeGoneItems() {
+        val media = mMedia.filterIsInstance<Medium>()
+        val checkHidden = mPath != RECYCLE_BIN && mPath != HIDDEN_ITEMS
+        ensureBackgroundThread {
+            val showHidden = config.shouldShowHidden
+            val gonePaths = media
+                .filter { PendingRemovals.contains(it.path) || (checkHidden && !showHidden && it.isHidden()) || !getDoesFilePathExist(it.path) }
+                .mapTo(HashSet()) { it.path }
+
+            if (gonePaths.isNotEmpty()) {
+                runOnUiThread {
+                    forgetPaths(gonePaths)
+                    getMediaAdapter()?.removePaths(gonePaths)
+                }
+            }
+        }
+    }
+
+    // unlike getMedia(), throws away the results of a load which is already running, as they are outdated
+    private fun reloadMedia() {
+        mLoadGeneration++
+        mCurrAsyncTask?.stopFetching()
+        mIsGettingMedia = false
+        getMedia()
+    }
+
     private fun getMedia() {
         if (mIsGettingMedia) {
+            mReloadRequested = true
             return
         }
 
         mIsGettingMedia = true
+        val generation = mLoadGeneration
         if (mLoadedInitialPhotos) {
             startAsyncTask()
         } else {
@@ -666,6 +721,10 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
                 mIsGetVideoIntent && !mIsGetImageIntent,
                 mIsGetImageIntent && !mIsGetVideoIntent
             ) {
+                if (generation != mLoadGeneration) {
+                    return@getCachedMedia
+                }
+
                 if (it.isEmpty()) {
                     runOnUiThread {
                         binding.mediaRefreshLayout.isRefreshing = true
@@ -681,6 +740,8 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
     }
 
     private fun startAsyncTask() {
+        mReloadRequested = false
+        val generation = mLoadGeneration
         mCurrAsyncTask?.stopFetching()
         mCurrAsyncTask = GetMediaAsynctask(
             context = applicationContext,
@@ -690,16 +751,20 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
             showAll = mShowAll
         ) {
             ensureBackgroundThread {
+                if (generation != mLoadGeneration) {
+                    return@ensureBackgroundThread
+                }
+
                 val oldMedia = mMedia.clone() as ArrayList<ThumbnailItem>
                 val newMedia = it
                 try {
                     gotMedia(newMedia, false)
 
                     // remove cached files that are no longer valid for whatever reason
-                    val newPaths = newMedia.mapNotNull { it as? Medium }.map { it.path }
+                    val newPaths = newMedia.mapNotNull { it as? Medium }.mapTo(HashSet()) { it.path }
                     oldMedia
                         .mapNotNull { it as? Medium }
-                        .filter { !newPaths.contains(it.path) }
+                        .filter { !newPaths.contains(it.path) && !PendingRemovals.contains(it.path) }
                         .forEach {
                             if (mPath == FAVORITES && getDoesFilePathExist(it.path)) {
                                 favoritesDB.deleteFavoritePath(it.path)
@@ -718,7 +783,7 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
 
     private fun isDirEmpty(): Boolean {
         return if (mMedia.isEmpty() && config.filterMedia > 0) {
-            if (mPath != FAVORITES && mPath != RECYCLE_BIN) {
+            if (mPath != FAVORITES && mPath != RECYCLE_BIN && mPath != HIDDEN_ITEMS) {
                 deleteDirectoryIfEmpty()
                 deleteDBDirectory()
             }
@@ -729,7 +794,8 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
                 }
             }
 
-            if (mPath == RECYCLE_BIN) {
+            if (mPath == RECYCLE_BIN || mPath == HIDDEN_ITEMS) {
+                binding.mediaGrid.adapter = null
                 binding.mediaEmptyTextPlaceholder.setText(org.fossify.commons.R.string.no_items_found)
                 binding.mediaEmptyTextPlaceholder.beVisible()
                 binding.mediaEmptyTextPlaceholder2.beGone()
@@ -775,7 +841,7 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
     private fun toggleTemporarilyShowHidden(show: Boolean) {
         mLoadedInitialPhotos = false
         config.temporarilyShowHidden = show
-        getMedia()
+        reloadMedia()
         refreshMenuItems()
     }
 
@@ -986,6 +1052,7 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
             putExtra(SHOW_ALL, mShowAll)
             putExtra(SHOW_FAVORITES, mPath == FAVORITES)
             putExtra(SHOW_RECYCLE_BIN, mPath == RECYCLE_BIN)
+            putExtra(SHOW_HIDDEN_ITEMS, mPath == HIDDEN_ITEMS)
             putExtra(IS_FROM_GALLERY, true)
             startActivity(this)
         }
@@ -1005,6 +1072,9 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
     private fun gotMedia(media: ArrayList<ThumbnailItem>, isFromCache: Boolean) {
         mIsGettingMedia = false
         checkLastMediaChanged()
+        if (!PendingRemovals.isEmpty()) {
+            media.removeAll { it is Medium && PendingRemovals.contains(it.path) }
+        }
         mMedia = media
 
         runOnUiThread {
@@ -1023,7 +1093,9 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
         mLatestMediaId = getLatestMediaId()
         mLatestMediaDateId = getLatestMediaByDateId()
         if (!isFromCache) {
+            // hidden items are not worth caching, this screen always reads them from disk
             val mediaToInsert = mMedia
+                .takeIf { mPath != HIDDEN_ITEMS }.orEmpty()
                 .filter { it is Medium && it.deletedTS == 0L }.map { it as Medium }
             Thread {
                 try {
@@ -1031,6 +1103,13 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
                 } catch (e: Exception) {
                 }
             }.start()
+
+            if (mReloadRequested) {
+                mReloadRequested = false
+                runOnUiThread {
+                    getMedia()
+                }
+            }
         }
     }
 
@@ -1040,6 +1119,11 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
         if (filtered.isEmpty()) {
             return
         }
+
+        // keep the files out of the grid while they are being removed, even if a scan still finds them
+        val paths = filtered.mapTo(HashSet()) { it.path }
+        PendingRemovals.add(paths)
+        forgetPaths(paths)
 
         if (
             config.useRecycleBin
@@ -1058,6 +1142,7 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
                     deleteFilteredFiles(filtered)
                 } else {
                     toast(org.fossify.commons.R.string.unknown_error_occurred)
+                    finishFileOperation(paths)
                 }
             }
         } else {
@@ -1076,24 +1161,28 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
     }
 
     private fun deleteFilteredFiles(filtered: ArrayList<FileDirItem>) {
+        val paths = filtered.mapTo(HashSet()) { it.path }
         deleteFiles(filtered) {
             if (!it) {
                 toast(org.fossify.commons.R.string.unknown_error_occurred)
+                finishFileOperation(paths)
                 return@deleteFiles
             }
 
-            mMedia.removeAll { filtered.map { it.path }.contains((it as? Medium)?.path) }
-
+            val isEmptyNow = mMedia.none { it is Medium }
             ensureBackgroundThread {
-                val useRecycleBin = config.useRecycleBin
+                // files moved to the recycle bin have a different path in the database by now, so they stay
                 filtered.forEach {
-                    if (it.path.startsWith(recycleBinPath) || !useRecycleBin) {
-                        deleteDBPath(it.path)
-                    }
+                    deleteDBPath(it.path)
+                }
+
+                if (!isEmptyNow) {
+                    finishFileOperation(paths)
                 }
             }
 
-            if (mMedia.isEmpty()) {
+            if (isEmptyNow) {
+                PendingRemovals.remove(paths)
                 deleteDirectoryIfEmpty()
                 deleteDBDirectory()
                 finish()
@@ -1101,8 +1190,21 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
         }
     }
 
+    private fun finishFileOperation(paths: Set<String>) {
+        PendingRemovals.remove(paths)
+        runOnUiThread {
+            if (!isDestroyed && !isFinishing) {
+                reloadMedia()
+            }
+        }
+    }
+
     override fun refreshItems() {
-        getMedia()
+        reloadMedia()
+    }
+
+    override fun forgetPaths(paths: Set<String>) {
+        mMedia = ArrayList(mMedia.filterNot { it is Medium && it.path in paths })
     }
 
     override fun selectedPaths(paths: ArrayList<String>) {

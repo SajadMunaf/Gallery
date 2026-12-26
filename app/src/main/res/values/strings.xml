@@ -303,4 +303,9 @@
         Haven't found some strings? There's more at
         https://github.com/FossifyOrg/Commons/tree/master/commons/src/main/res
     -->
+    <string name="hidden_items">Hidden items</string>
+    <string name="hidden_by_folder">Some items are hidden by their folder. Unhide the folder, or move them out of it.</string>
+    <string name="hide_by_renaming_description">Android ignores the usual way of hiding in this folder, so the photos and videos directly in it will be renamed with a leading dot. Other galleries will not show them. Files added later will not be hidden. To show them again, open Hidden items.</string>
+    <string name="hiding_files">Hiding files…</string>
+    <string name="hidden_files_count">Files hidden: %d</string>
 </resources>

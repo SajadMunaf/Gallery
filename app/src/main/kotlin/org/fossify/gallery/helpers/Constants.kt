@@ -125,6 +125,8 @@ const val SLIDESHOW_ANIMATION_SLIDE = 1
 const val SLIDESHOW_ANIMATION_FADE = 2
 
 const val RECYCLE_BIN = "recycle_bin"
+const val HIDDEN_ITEMS = "hidden_items"
+const val SHOW_HIDDEN_ITEMS = "show_hidden_items"
 const val SHOW_FAVORITES = "show_favorites"
 const val SHOW_RECYCLE_BIN = "show_recycle_bin"
 const val IS_IN_RECYCLE_BIN = "is_in_recycle_bin"

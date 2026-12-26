@@ -928,7 +928,7 @@ fun Context.getCachedMedia(
     ensureBackgroundThread {
         val mediaFetcher = MediaFetcher(this)
         val foldersToScan = if (path.isEmpty()) {
-            mediaFetcher.getFoldersToScan()
+            ArrayList(mediaFetcher.getFoldersToScan().filterNot { it.isThumbnailsFolder() })
         } else {
             arrayListOf(path)
         }
@@ -954,7 +954,8 @@ fun Context.getCachedMedia(
         }
 
         val shouldShowHidden = config.shouldShowHidden
-        foldersToScan.filter { path.isNotEmpty() || !config.isFolderProtected(it) }.forEach {
+        // a portrait folder can be in the list already, querying it twice duplicates its files
+        foldersToScan.distinct().filter { path.isNotEmpty() || !config.isFolderProtected(it) }.forEach {
             try {
                 val currMedia = mediaDB.getMediaFromPath(it)
                 media.addAll(currMedia)
@@ -979,6 +980,8 @@ fun Context.getCachedMedia(
                         || (filterMedia and TYPE_PORTRAITS != 0 && it.type == TYPE_PORTRAITS)
             }
         }) as ArrayList<Medium>
+
+        media = ArrayList(media.distinctBy { it.path })
 
         val pathToUse = path.ifEmpty { SHOW_ALL }
         mediaFetcher.sortMedia(media, config.getFolderSorting(pathToUse))
@@ -1028,6 +1031,22 @@ fun Context.removeInvalidDBDirectories(dirs: ArrayList<Directory>? = null) {
         } catch (ignored: Exception) {
         }
     }
+}
+
+// Android ignores .nomedia in these folders (see isDirectoryHidden in MediaProvider), other apps keep showing their content
+fun Context.ignoresNoMedia(path: String): Boolean {
+    val roots = listOf(internalStoragePath, sdCardPath).filter { it.isNotEmpty() }.map { it.trimEnd('/') }
+    val defaultFolders = listOf(
+        "Music", "Podcasts", "Ringtones", "Alarms", "Notifications", "Pictures",
+        "Movies", "Download", "DCIM", "Documents", "Audiobooks", "Recordings"
+    )
+
+    fun isDefaultFolder(folder: String) =
+        folder.getParentPath() in roots && defaultFolders.any { it.equals(folder.getFilenameFromPath(), true) }
+
+    val parent = path.getParentPath()
+    val isScreenshots = path.getFilenameFromPath().equals("Screenshots", true) && (parent in roots || isDefaultFolder(parent))
+    return path in roots || isDefaultFolder(path) || isScreenshots || roots.any { path == "$it/DCIM/Camera" }
 }
 
 fun Context.updateDBMediaPath(oldPath: String, newPath: String) {

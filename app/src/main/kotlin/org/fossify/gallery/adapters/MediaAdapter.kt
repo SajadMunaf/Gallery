@@ -79,6 +79,8 @@ import org.fossify.gallery.extensions.updateDBMediaPath
 import org.fossify.gallery.extensions.updateFavorite
 import org.fossify.gallery.extensions.updateFavoritePaths
 import org.fossify.gallery.helpers.PATH
+import org.fossify.gallery.helpers.PendingRemovals
+import org.fossify.gallery.helpers.HIDDEN_ITEMS
 import org.fossify.gallery.helpers.RECYCLE_BIN
 import org.fossify.gallery.helpers.ROUNDED_CORNERS_BIG
 import org.fossify.gallery.helpers.ROUNDED_CORNERS_NONE
@@ -92,6 +94,7 @@ import org.fossify.gallery.interfaces.MediaOperationsListener
 import org.fossify.gallery.models.Medium
 import org.fossify.gallery.models.ThumbnailItem
 import org.fossify.gallery.models.ThumbnailSection
+import java.util.concurrent.atomic.AtomicInteger
 
 class MediaAdapter(
     activity: BaseSimpleActivity,
@@ -110,7 +113,7 @@ class MediaAdapter(
     private val ITEM_MEDIUM_PHOTO = 2
 
     private val config = activity.config
-    private val viewType = config.getFolderViewType(if (config.showAll) SHOW_ALL else path)
+    private val viewType = config.getFolderViewType(if (config.showAll && path != HIDDEN_ITEMS) SHOW_ALL else path)
     private val isListViewType = viewType == VIEW_TYPE_LIST
     private var rotatedImagePaths = ArrayList<String>()
     private var currentMediaHash = media.hashCode()
@@ -262,8 +265,8 @@ class MediaAdapter(
 
     private fun checkHideBtnVisibility(menu: Menu, selectedItems: ArrayList<Medium>) {
         val isInRecycleBin = selectedItems.firstOrNull()?.getIsInRecycleBin() == true
-        menu.findItem(R.id.cab_hide).isVisible = (!isRPlus() || isExternalStorageManager()) && !isInRecycleBin && selectedItems.any { !it.isHidden() }
-        menu.findItem(R.id.cab_unhide).isVisible = (!isRPlus() || isExternalStorageManager()) && !isInRecycleBin && selectedItems.any { it.isHidden() }
+        menu.findItem(R.id.cab_hide).isVisible = (!isRPlus() || isExternalStorageManager()) && !isInRecycleBin && path != HIDDEN_ITEMS && selectedItems.any { !it.isHidden() }
+        menu.findItem(R.id.cab_unhide).isVisible = (!isRPlus() || isExternalStorageManager()) && !isInRecycleBin && (path == HIDDEN_ITEMS || selectedItems.any { it.isHidden() })
     }
 
     private fun checkFavoriteBtnVisibility(menu: Menu, selectedItems: ArrayList<Medium>) {
@@ -364,14 +367,51 @@ class MediaAdapter(
     }
 
     private fun toggleFileVisibility(hide: Boolean) {
+        val selected = getSelectedItems()
+        val targets = selected.filter { it.isHidden() != hide }
+        finishActMode()
+
+        // on the hidden items page an item without a dot in its name is hidden by its folder, renaming cannot help
+        val isInHiddenItems = path == HIDDEN_ITEMS
+        if (!hide && isInHiddenItems && targets.size < selected.size) {
+            activity.toast(R.string.hidden_by_folder, Toast.LENGTH_LONG)
+        }
+
+        if (targets.isEmpty()) {
+            return
+        }
+
+        val leavesThisScreen = if (hide) !config.shouldShowHidden else isInHiddenItems
+        if (leavesThisScreen) {
+            // they disappear from this view anyway, do not wait for the renaming to finish
+            val paths = targets.mapTo(HashSet()) { it.path }
+            PendingRemovals.add(paths)
+            removePaths(paths)
+            listener?.forgetPaths(paths)
+        }
+
+        // refresh only once every file has really been renamed
+        val remaining = AtomicInteger(targets.size)
         ensureBackgroundThread {
-            getSelectedItems().forEach {
-                activity.toggleFileVisibility(it.path, hide)
+            targets.forEach { medium ->
+                val path = medium.path
+                activity.toggleFileVisibility(path, hide) {
+                    PendingRemovals.remove(listOf(path))
+                    if (remaining.decrementAndGet() == 0) {
+                        listener?.refreshItems()
+                    }
+                }
             }
-            activity.runOnUiThread {
-                listener?.refreshItems()
-                finishActMode()
-            }
+        }
+    }
+
+    fun removePaths(paths: Set<String>) {
+        val remaining = media.filterNot { it is Medium && it.path in paths }
+        if (remaining.size != media.size) {
+            media = ArrayList(remaining)
+            currentMediaHash = media.hashCode()
+            listener?.updateMediaGridDecoration(media)
+            notifyDataSetChanged()
         }
     }
 
@@ -608,7 +648,8 @@ class MediaAdapter(
                     removeMedia.add(medium)
                 }
 
-                media.removeAll(removeMedia)
+                val removedPaths = removeMedia.mapTo(HashSet()) { it.path }
+                media.removeAll { it is Medium && it.path in removedPaths }
                 listener?.tryDeleteFiles(fileDirItems, skipRecycleBin)
                 listener?.updateMediaGridDecoration(media)
                 removeSelectedItems(positions)
@@ -617,7 +658,17 @@ class MediaAdapter(
         }
     }
 
-    private fun getSelectedItems() = selectedKeys.mapNotNull { getItemWithKey(it) } as ArrayList<Medium>
+    // a lookup table, searching the whole list for every selected item lags with big selections
+    private fun getSelectedItems(): ArrayList<Medium> {
+        val mediaByKey = HashMap<Int, Medium>()
+        media.forEach {
+            if (it is Medium) {
+                mediaByKey[it.path.hashCode()] = it
+            }
+        }
+
+        return selectedKeys.mapNotNullTo(ArrayList()) { mediaByKey[it] }
+    }
 
     private fun getSelectedPaths() = getSelectedItems().map { it.path } as ArrayList<String>
 

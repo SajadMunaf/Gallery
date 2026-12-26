@@ -81,6 +81,77 @@ class MediaFetcher(val context: Context) {
         return curMedia
     }
 
+    // MediaStore does not report hidden files, so the storage has to be walked
+    fun getHiddenMedia(favoritePaths: ArrayList<String>, getVideoDurations: Boolean): ArrayList<Medium> {
+        val config = context.config
+        val filterMedia = config.filterMedia
+        val media = ArrayList<Medium>()
+        if (filterMedia == 0) {
+            return media
+        }
+
+        val roots = listOf(context.internalStoragePath, context.sdCardPath).filter { it.isNotEmpty() }.distinct()
+        val excludedPaths = if (config.temporarilyShowExcluded) HashSet() else config.excludedFolders
+        val privatePaths = roots.flatMap { listOf("$it/Android/data", "$it/Android/obb") }.toHashSet()
+        val favorites = favoritePaths.toHashSet()
+
+        // folder to whether it is inside a hidden folder
+        val folders = ArrayDeque<Pair<File, Boolean>>()
+        roots.forEach { folders.add(File(it) to false) }
+
+        while (folders.isNotEmpty() && !shouldStop) {
+            val (folder, isInHiddenFolder) = folders.removeLast()
+            val folderPath = folder.absolutePath
+            // locked folders stay out, listing their content here would get around the lock
+            if (folderPath in privatePaths || folderPath in excludedPaths || config.isFolderProtected(folderPath)) {
+                continue
+            }
+
+            val files = folder.listFiles() ?: continue
+            val isHiddenFolder = isInHiddenFolder || folder.name.startsWith('.') || files.any { it.name == NOMEDIA }
+            for (file in files) {
+                if (shouldStop) {
+                    break
+                }
+
+                val name = file.name
+                if (file.isDirectory) {
+                    // caches, not something the user has hidden
+                    if (!name.equals(".thumbnails", true) && !name.equals(".Statuses", true)) {
+                        folders.add(file to isHiddenFolder)
+                    }
+                    continue
+                }
+
+                val isHidden = isHiddenFolder || name.startsWith('.')
+                if (!isHidden || name.startsWith(".trashed-") || name.startsWith(".pending-")) {
+                    continue
+                }
+
+                val type = when {
+                    name.isImageFast() -> TYPE_IMAGES
+                    name.isVideoFast() -> TYPE_VIDEOS
+                    name.isGif() -> TYPE_GIFS
+                    name.isRawFast() -> TYPE_RAWS
+                    name.isSvg() -> TYPE_SVGS
+                    else -> continue
+                }
+
+                val size = file.length()
+                if (filterMedia and type == 0 || size <= 0L) {
+                    continue
+                }
+
+                val path = file.absolutePath
+                val lastModified = file.lastModified()
+                val videoDuration = if (getVideoDurations && type == TYPE_VIDEOS) context.getDuration(path) ?: 0 else 0
+                media.add(Medium(null, name, path, folderPath, lastModified, lastModified, size, type, videoDuration, path in favorites, 0L, 0L))
+            }
+        }
+
+        return media
+    }
+
     fun getFoldersToScan(): ArrayList<String> {
         return try {
             val OTGPath = context.config.OTGPath

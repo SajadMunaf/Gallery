@@ -154,12 +154,15 @@ import org.fossify.gallery.helpers.IS_VIEW_INTENT
 import org.fossify.gallery.helpers.MAX_PRINT_SIDE_SIZE
 import org.fossify.gallery.helpers.PATH
 import org.fossify.gallery.helpers.PORTRAIT_PATH
+import org.fossify.gallery.helpers.PendingRemovals
+import org.fossify.gallery.helpers.HIDDEN_ITEMS
 import org.fossify.gallery.helpers.RECYCLE_BIN
 import org.fossify.gallery.helpers.ROTATE_BY_ASPECT_RATIO
 import org.fossify.gallery.helpers.ROTATE_BY_DEVICE_ROTATION
 import org.fossify.gallery.helpers.ROTATE_BY_SYSTEM_SETTING
 import org.fossify.gallery.helpers.SHOW_ALL
 import org.fossify.gallery.helpers.SHOW_FAVORITES
+import org.fossify.gallery.helpers.SHOW_HIDDEN_ITEMS
 import org.fossify.gallery.helpers.SHOW_NEXT_ITEM
 import org.fossify.gallery.helpers.SHOW_PREV_ITEM
 import org.fossify.gallery.helpers.SHOW_RECYCLE_BIN
@@ -422,7 +425,8 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
                 mPath = savedPath.ifEmpty { intent.getStringExtra(PATH).orEmpty() }
 
                 // make sure "Open Recycle Bin" works well with "Show all folders content"
-                mShowAll = config.showAll && (mPath.isNotEmpty() && !mPath.startsWith(recycleBinPath))
+                mShowAll = config.showAll && (mPath.isNotEmpty() && !mPath.startsWith(recycleBinPath)) &&
+                    !intent.getBooleanExtra(SHOW_HIDDEN_ITEMS, false)
             } catch (e: Exception) {
                 showErrorToast(e)
                 finish()
@@ -487,6 +491,7 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
         mDirectory = when {
             isShowingFavorites -> FAVORITES
             isShowingRecycleBin -> RECYCLE_BIN
+            intent.getBooleanExtra(SHOW_HIDDEN_ITEMS, false) -> HIDDEN_ITEMS
             else -> mPath.getParentPath()
         }
         binding.mediumViewerToolbar.title = mPath.getFilenameFromPath()
@@ -1220,6 +1225,7 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
                 }
 
                 mIgnoredPaths.add(fileDirItem.path)
+                PendingRemovals.add(listOf(fileDirItem.path))
                 val media = mMediaFiles.filter { !mIgnoredPaths.contains(it.path) } as ArrayList<Medium>
                 if (media.isNotEmpty()) {
                     runOnUiThread {
@@ -1235,12 +1241,15 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
                     if (it) {
                         tryDeleteFileDirItem(fileDirItem, false, false) {
                             mIgnoredPaths.remove(fileDirItem.path)
+                            PendingRemovals.remove(listOf(fileDirItem.path))
                             if (media.isEmpty()) {
                                 deleteDirectoryIfEmpty()
                                 finish()
                             }
                         }
                     } else {
+                        mIgnoredPaths.remove(fileDirItem.path)
+                        PendingRemovals.remove(listOf(fileDirItem.path))
                         toast(org.fossify.commons.R.string.unknown_error_occurred)
                     }
                 }
@@ -1257,6 +1266,7 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
             }
 
             mIgnoredPaths.add(fileDirItem.path)
+            PendingRemovals.add(listOf(fileDirItem.path))
             val media = mMediaFiles.filter { !mIgnoredPaths.contains(it.path) } as ArrayList<Medium>
             if (media.isNotEmpty()) {
                 runOnUiThread {
@@ -1270,6 +1280,7 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
 
             tryDeleteFileDirItem(fileDirItem, false, true) {
                 mIgnoredPaths.remove(fileDirItem.path)
+                PendingRemovals.remove(listOf(fileDirItem.path))
                 if (media.isEmpty()) {
                     deleteDirectoryIfEmpty()
                     finish()

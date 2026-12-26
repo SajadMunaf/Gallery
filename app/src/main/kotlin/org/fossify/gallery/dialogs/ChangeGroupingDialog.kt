@@ -21,7 +21,7 @@ class ChangeGroupingDialog(val activity: BaseSimpleActivity, val path: String = 
         currGrouping = config.getFolderGrouping(pathToUse)
         binding = DialogChangeGroupingBinding.inflate(activity.layoutInflater).apply {
             groupingDialogUseForThisFolder.isChecked = config.hasCustomGrouping(pathToUse)
-            groupingDialogRadioFolder.beVisibleIf(path.isEmpty())
+            groupingDialogRadioFolder.beVisibleIf(path.isEmpty() || path == HIDDEN_ITEMS)
         }
 
         activity.getAlertDialogBuilder()
@@ -80,7 +80,8 @@ class ChangeGroupingDialog(val activity: BaseSimpleActivity, val path: String = 
             grouping = grouping or GROUP_SHOW_FILE_COUNT
         }
 
-        if (binding.groupingDialogUseForThisFolder.isChecked) {
+        // the hidden items page has its own default, so a choice made there has to be saved for it
+        if (binding.groupingDialogUseForThisFolder.isChecked || pathToUse == HIDDEN_ITEMS) {
             config.saveFolderGrouping(pathToUse, grouping)
         } else {
             config.removeFolderGrouping(pathToUse)

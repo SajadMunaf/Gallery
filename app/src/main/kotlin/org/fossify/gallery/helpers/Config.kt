@@ -33,8 +33,10 @@ class Config(context: Context) : BaseConfig(context) {
     }
 
     fun getFolderGrouping(path: String): Int {
-        var groupBy = prefs.getInt(GROUP_FOLDER_PREFIX + path.lowercase(Locale.getDefault()), groupBy)
-        if (path != SHOW_ALL && groupBy and GROUP_BY_FOLDER != 0) {
+        // hidden items come from many folders, so show where each of them is by default
+        val defaultGrouping = if (path == HIDDEN_ITEMS) GROUP_BY_FOLDER else groupBy
+        var groupBy = prefs.getInt(GROUP_FOLDER_PREFIX + path.lowercase(Locale.getDefault()), defaultGrouping)
+        if (path != SHOW_ALL && path != HIDDEN_ITEMS && groupBy and GROUP_BY_FOLDER != 0) {
             groupBy -= GROUP_BY_FOLDER + 1
         }
         return groupBy
