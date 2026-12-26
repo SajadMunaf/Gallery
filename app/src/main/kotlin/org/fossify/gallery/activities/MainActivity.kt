@@ -109,6 +109,7 @@ import org.fossify.gallery.extensions.movePathsInRecycleBin
 import org.fossify.gallery.extensions.movePinnedDirectoriesToFront
 import org.fossify.gallery.extensions.openHiddenItems
 import org.fossify.gallery.extensions.openRecycleBin
+import org.fossify.gallery.extensions.recoverUnlistedBinFiles
 import org.fossify.gallery.extensions.removeInvalidDBDirectories
 import org.fossify.gallery.extensions.storeDirectoryItems
 import org.fossify.gallery.extensions.tryDeleteFileDirItem
@@ -210,6 +211,9 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
             config.tempSkipDeleteConfirmation = false
             config.tempSkipRecycleBin = false
             removeTempFolder()
+            ensureBackgroundThread {
+                recoverUnlistedBinFiles()
+            }
             checkRecycleBinItems()
             startNewPhotoFetcher()
         }

@@ -18,6 +18,7 @@ import android.provider.MediaStore.Files
 import android.provider.MediaStore.Images
 import android.provider.Settings
 import android.util.DisplayMetrics
+import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.exifinterface.media.ExifInterface
 import com.bumptech.glide.Glide
@@ -36,6 +37,8 @@ import org.fossify.commons.models.FAQItem
 import org.fossify.commons.models.FileDirItem
 import org.fossify.gallery.BuildConfig
 import org.fossify.gallery.R
+import org.fossify.gallery.dialogs.FileProgressDialog
+import java.util.concurrent.atomic.AtomicInteger
 import org.fossify.gallery.activities.MediaActivity
 import org.fossify.gallery.activities.SettingsActivity
 import org.fossify.gallery.activities.SimpleActivity
@@ -289,6 +292,62 @@ fun BaseSimpleActivity.removeNoMedia(path: String, callback: (() -> Unit)? = nul
     }
 }
 
+// Shows everything in the given folders again: files hidden by their name get the dot removed, and the .nomedia
+// files hiding the folders (their own or a parent's) are deleted.
+fun BaseSimpleActivity.unhideWholeFolders(folders: List<String>, callback: () -> Unit) {
+    ensureBackgroundThread {
+        val noMediaFolders = folders
+            .flatMap { folder -> generateSequence(folder) { it.getParentPath() }.takeWhile { it.isNotEmpty() && it != "/" }.toList() }
+            .distinct()
+            .filter { File(it, NOMEDIA).exists() }
+
+        val hiddenFiles = folders.flatMap { folder ->
+            File(folder).listFiles()?.filter {
+                val name = it.name
+                it.isFile && name.startsWith('.') && !name.startsWith(".trashed-") && !name.startsWith(".pending-")
+                    && name.isMediaFile() && it.length() > 0L
+            }.orEmpty()
+        }.map { it.absolutePath }
+
+        val shownFolders = (folders + noMediaFolders).distinct()
+        val message = shownFolders.joinToString("\n") { humanizePath(it) } + "\n\n" + getString(R.string.unhide_whole_folder_description)
+
+        runOnUiThread {
+            ConfirmationDialog(this, message) {
+                val finish = {
+                    noMediaFolders.forEach { removeNoMedia(it, callback) }
+                    // a folder with a dot in its name can only be shown by renaming it
+                    if (folders.any { folder -> folder.split('/').any { it.startsWith('.') } }) {
+                        toast(R.string.cant_unhide_folder, Toast.LENGTH_LONG)
+                    }
+                    callback()
+                }
+
+                if (hiddenFiles.isEmpty()) {
+                    finish()
+                } else {
+                    val progress = FileProgressDialog(this, R.string.showing_files)
+                    val done = AtomicInteger(0)
+                    progress.update(0, hiddenFiles.size)
+                    ensureBackgroundThread {
+                        hiddenFiles.forEach { path ->
+                            toggleFileVisibility(path, false) {
+                                val count = done.incrementAndGet()
+                                progress.update(count, hiddenFiles.size)
+                                if (count == hiddenFiles.size) {
+                                    runOnUiThread {
+                                        finish()
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 fun BaseSimpleActivity.toggleFileVisibility(oldPath: String, hide: Boolean, callback: ((newPath: String) -> Unit)? = null) {
     val path = oldPath.getParentPath()
     var filename = oldPath.getFilenameFromPath()
@@ -410,7 +469,7 @@ fun BaseSimpleActivity.movePathsInRecycleBin(paths: ArrayList<String>, callback:
                     out?.flush()
 
                     if (fileDocument.getItemSize(true) == copiedSize && getDoesFilePathExist(destination)) {
-                        mediaDB.updateDeleted("$RECYCLE_BIN$source", System.currentTimeMillis(), source)
+                        recordDeletedFile(source, File(destination))
                         pathsCnt--
                     }
                 } catch (e: Exception) {
@@ -427,7 +486,7 @@ fun BaseSimpleActivity.movePathsInRecycleBin(paths: ArrayList<String>, callback:
                 val lastModified = file.lastModified()
                 try {
                     if (file.copyRecursively(internalFile, true)) {
-                        mediaDB.updateDeleted("$RECYCLE_BIN$source", System.currentTimeMillis(), source)
+                        recordDeletedFile(source, internalFile, lastModified)
                         pathsCnt--
 
                         if (config.keepLastModified && lastModified != 0L) {

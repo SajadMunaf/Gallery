@@ -57,6 +57,7 @@ import org.fossify.gallery.databinding.ThumbnailSectionBinding
 import org.fossify.gallery.databinding.VideoItemGridBinding
 import org.fossify.gallery.databinding.VideoItemListBinding
 import org.fossify.gallery.dialogs.DeleteWithRememberDialog
+import org.fossify.gallery.dialogs.FileProgressDialog
 import org.fossify.gallery.extensions.config
 import org.fossify.gallery.extensions.fixDateTaken
 import org.fossify.gallery.extensions.getShortcutImage
@@ -75,6 +76,7 @@ import org.fossify.gallery.extensions.shareMediumPath
 import org.fossify.gallery.extensions.showRestoreConfirmationDialog
 import org.fossify.gallery.extensions.toggleFileVisibility
 import org.fossify.gallery.extensions.tryCopyMoveFilesTo
+import org.fossify.gallery.extensions.unhideWholeFolders
 import org.fossify.gallery.extensions.updateDBMediaPath
 import org.fossify.gallery.extensions.updateFavorite
 import org.fossify.gallery.extensions.updateFavoritePaths
@@ -219,6 +221,7 @@ class MediaAdapter(
             R.id.cab_edit -> editFile()
             R.id.cab_hide -> toggleFileVisibility(true)
             R.id.cab_unhide -> toggleFileVisibility(false)
+            R.id.cab_unhide_folder -> unhideWholeFolders()
             R.id.cab_add_to_favorites -> toggleFavorites(true)
             R.id.cab_remove_from_favorites -> toggleFavorites(false)
             R.id.cab_restore_recycle_bin_files -> restoreFiles()
@@ -267,6 +270,7 @@ class MediaAdapter(
         val isInRecycleBin = selectedItems.firstOrNull()?.getIsInRecycleBin() == true
         menu.findItem(R.id.cab_hide).isVisible = (!isRPlus() || isExternalStorageManager()) && !isInRecycleBin && path != HIDDEN_ITEMS && selectedItems.any { !it.isHidden() }
         menu.findItem(R.id.cab_unhide).isVisible = (!isRPlus() || isExternalStorageManager()) && !isInRecycleBin && (path == HIDDEN_ITEMS || selectedItems.any { it.isHidden() })
+        menu.findItem(R.id.cab_unhide_folder).isVisible = path == HIDDEN_ITEMS
     }
 
     private fun checkFavoriteBtnVisibility(menu: Menu, selectedItems: ArrayList<Medium>) {
@@ -392,6 +396,8 @@ class MediaAdapter(
 
         // refresh only once every file has really been renamed
         val remaining = AtomicInteger(targets.size)
+        val progress = FileProgressDialog(activity, if (hide) R.string.hiding_files else R.string.showing_files)
+        progress.update(0, targets.size)
         ensureBackgroundThread {
             targets.forEach { medium ->
                 val path = medium.path
@@ -403,7 +409,9 @@ class MediaAdapter(
                         medium.name = newPath.getFilenameFromPath()
                     }
 
-                    if (remaining.decrementAndGet() == 0) {
+                    val left = remaining.decrementAndGet()
+                    progress.update(targets.size - left, targets.size)
+                    if (left == 0) {
                         if (!leavesThisScreen) {
                             currentMediaHash = media.hashCode()
                             notifyDataSetChanged()
@@ -412,6 +420,14 @@ class MediaAdapter(
                     }
                 }
             }
+        }
+    }
+
+    private fun unhideWholeFolders() {
+        val folders = getSelectedItems().map { it.parentPath }.distinct()
+        finishActMode()
+        activity.unhideWholeFolders(folders) {
+            listener?.refreshItems()
         }
     }
 

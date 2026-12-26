@@ -74,6 +74,7 @@ import org.fossify.gallery.databinding.DirectoryItemListBinding
 import org.fossify.gallery.dialogs.ConfirmDeleteFolderDialog
 import org.fossify.gallery.dialogs.ExcludeFolderDialog
 import org.fossify.gallery.dialogs.PickMediumDialog
+import org.fossify.gallery.dialogs.FileProgressDialog
 import org.fossify.gallery.extensions.addNoMedia
 import org.fossify.gallery.extensions.checkAppendingHidden
 import org.fossify.gallery.extensions.config
@@ -498,12 +499,14 @@ class DirectoryAdapter(
     private fun hideFilesInFolder(path: String) {
         finishActMode()
         activity.toast(R.string.hiding_files)
+        val progress = FileProgressDialog(activity, R.string.hiding_files)
         ensureBackgroundThread {
             val changedPaths = ArrayList<String>()
             var hiddenCount = 0
             var hasFailed = false
             val mediaFiles = File(path).listFiles()?.filter { it.isFile && !it.name.startsWith('.') && it.name.isMediaFile() }.orEmpty()
-            mediaFiles.forEach { file ->
+            mediaFiles.forEachIndexed { index, file ->
+                progress.update(index, mediaFiles.size)
                 var target = File(path, ".${file.name}")
                 // renaming onto an existing file would silently replace it
                 if (target.exists()) {
@@ -520,6 +523,7 @@ class DirectoryAdapter(
                 }
             }
 
+            progress.update(mediaFiles.size, mediaFiles.size)
             activity.rescanPaths(changedPaths)
             activity.runOnUiThread {
                 if (hasFailed) {

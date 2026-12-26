@@ -280,4 +280,7 @@
     <string name="hide_by_renaming_description">يتجاهل أندرويد طريقة الإخفاء المعتادة في هذا المجلد. لذلك ستضاف نقطة إلى بداية أسماء الصور والفيديوهات الموجودة فيه مباشرة. لن تعرضها المعارض الأخرى. الملفات التي تضاف لاحقاً لن تخفى. لإظهارها من جديد افتح العناصر المخفية.</string>
     <string name="hiding_files">جار إخفاء الملفات…</string>
     <string name="hidden_files_count">عدد الملفات المخفية: %d</string>
+    <string name="unhide_whole_folder">إظهار المجلد كاملاً</string>
+    <string name="unhide_whole_folder_description">سيظهر كل ما هو مخفي في هذه المجلدات، بما في ذلك المجلدات الفرعية التي أُخفيت معها. هل تريد المتابعة؟</string>
+    <string name="showing_files">جار إظهار الملفات…</string>
 </resources>

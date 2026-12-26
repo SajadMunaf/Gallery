@@ -48,6 +48,7 @@ import org.fossify.commons.extensions.getStringValue
 import org.fossify.commons.extensions.humanizePath
 import org.fossify.commons.extensions.internalStoragePath
 import org.fossify.commons.extensions.isGif
+import org.fossify.commons.extensions.isMediaFile
 import org.fossify.commons.extensions.isPathOnOTG
 import org.fossify.commons.extensions.isPathOnSD
 import org.fossify.commons.extensions.isPng
@@ -1103,6 +1104,49 @@ fun Context.updateFavorite(path: String, isFavorite: Boolean) {
         }
     } catch (e: Exception) {
         toast(org.fossify.commons.R.string.unknown_error_occurred)
+    }
+}
+
+// The recycle bin lists database rows, so a file moved there without one is invisible. Not every file is cached
+// in the database (items from the hidden items page for example), so add the row if there is none to update.
+fun Context.recordDeletedFile(path: String, binFile: File, modified: Long = binFile.lastModified()) {
+    val binPath = "$RECYCLE_BIN$path"
+    val deletedTS = System.currentTimeMillis()
+    if (mediaDB.updateDeleted(binPath, deletedTS, path) > 0) {
+        return
+    }
+
+    val name = path.getFilenameFromPath()
+    val type = when {
+        name.isVideoFast() -> TYPE_VIDEOS
+        name.isGif() -> TYPE_GIFS
+        name.isRawFast() -> TYPE_RAWS
+        name.isSvg() -> TYPE_SVGS
+        else -> TYPE_IMAGES
+    }
+
+    mediaDB.insert(Medium(null, name, binPath, path.getParentPath(), modified, modified, binFile.length(), type, 0, false, deletedTS, 0L))
+}
+
+// lists files which an earlier version moved into the recycle bin without recording them
+fun Context.recoverUnlistedBinFiles() {
+    if (config.wereUnlistedBinFilesRecovered) {
+        return
+    }
+
+    try {
+        val listed = mediaDB.getDeletedMedia().mapTo(HashSet()) { it.path.lowercase(Locale.getDefault()) }
+        File(recycleBinPath, "storage").walkBottomUp().filter { it.isFile && it.name.isMediaFile() }.forEach {
+            val path = it.absolutePath.removePrefix(recycleBinPath)
+            // restoring leaves the copy behind, do not list it while the same file is at its original place
+            val original = File(path)
+            val isRestored = original.exists() && original.length() == it.length()
+            if ("$RECYCLE_BIN$path".lowercase(Locale.getDefault()) !in listed && !isRestored) {
+                recordDeletedFile(path, it)
+            }
+        }
+        config.wereUnlistedBinFilesRecovered = true
+    } catch (ignored: Exception) {
     }
 }
 

@@ -495,6 +495,10 @@ class Config(context: Context) : BaseConfig(context) {
         get() = prefs.getBoolean(SHOW_HIGHEST_QUALITY, false)
         set(showHighestQuality) = prefs.edit().putBoolean(SHOW_HIGHEST_QUALITY, showHighestQuality).apply()
 
+    var wereUnlistedBinFilesRecovered: Boolean
+        get() = prefs.getBoolean(WERE_UNLISTED_BIN_FILES_RECOVERED, false)
+        set(wereRecovered) = prefs.edit().putBoolean(WERE_UNLISTED_BIN_FILES_RECOVERED, wereRecovered).apply()
+
     var showRecycleBinLast: Boolean
         get() = prefs.getBoolean(SHOW_RECYCLE_BIN_LAST, false)
         set(showRecycleBinLast) = prefs.edit().putBoolean(SHOW_RECYCLE_BIN_LAST, showRecycleBinLast).apply()
