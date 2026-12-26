@@ -395,9 +395,19 @@ class MediaAdapter(
         ensureBackgroundThread {
             targets.forEach { medium ->
                 val path = medium.path
-                activity.toggleFileVisibility(path, hide) {
+                activity.toggleFileVisibility(path, hide) { newPath ->
                     PendingRemovals.remove(listOf(path))
+                    // an item staying on screen needs its new name right away, else the menu offers the opposite action
+                    if (!leavesThisScreen) {
+                        medium.path = newPath
+                        medium.name = newPath.getFilenameFromPath()
+                    }
+
                     if (remaining.decrementAndGet() == 0) {
+                        if (!leavesThisScreen) {
+                            currentMediaHash = media.hashCode()
+                            notifyDataSetChanged()
+                        }
                         listener?.refreshItems()
                     }
                 }

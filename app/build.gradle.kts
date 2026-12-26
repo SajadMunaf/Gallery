@@ -43,6 +43,11 @@ android {
     }
 
     signingConfigs {
+        // a fixed debug key lets a new build install over the previous one
+        providers.environmentVariable("DEBUG_KEYSTORE_FILE").orNull?.let {
+            getByName("debug").storeFile = file(it)
+        }
+
         if (keystorePropertiesFile.exists()) {
             register("release") {
                 keyAlias = keystoreProperties.getProperty("keyAlias")

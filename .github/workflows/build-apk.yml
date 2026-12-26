@@ -14,7 +14,23 @@ jobs:
           java-version: 21
       - uses: gradle/actions/setup-gradle@v4
       - run: chmod +x gradlew
+      - name: Restore the signing key
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$DEBUG_KEYSTORE_BASE64" ]; then
+            echo "::error::The DEBUG_KEYSTORE_BASE64 secret is missing"
+            exit 1
+          fi
+          echo "$DEBUG_KEYSTORE_BASE64" | base64 -di > "$RUNNER_TEMP/debug.keystore"
+          echo "DEBUG_KEYSTORE_FILE=$RUNNER_TEMP/debug.keystore" >> "$GITHUB_ENV"
       - run: ./gradlew assembleDebug --no-daemon
+      - name: Check that the fixed key was used
+        run: |
+          apksigner="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner"
+          find app/build/outputs/apk -name '*.apk' | while read -r apk; do
+            "$apksigner" verify --print-certs "$apk" | grep -q 7fbab8668aab1c00e7f86727b0fbfbd9838432ae95e8c81f4283fb863bcb88db || { echo "::error::$apk has another key"; exit 1; }
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: gallery-apk

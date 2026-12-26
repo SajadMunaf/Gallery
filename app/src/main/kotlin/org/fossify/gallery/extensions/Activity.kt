@@ -309,6 +309,28 @@ fun BaseSimpleActivity.toggleFileVisibility(oldPath: String, hide: Boolean, call
         newPath = getAlternativeFile(File(newPath)).path
     }
 
+    // with full storage access a plain rename is enough, renameFile() also waits for a media scan of every single file
+    if (isRPlus() && isExternalStorageManager() && !isPathOnOTG(oldPath)) {
+        ensureBackgroundThread {
+            if (File(oldPath).renameTo(File(newPath))) {
+                updateDBMediaPath(oldPath, newPath)
+                rescanPaths(arrayListOf(oldPath, newPath))
+                runOnUiThread {
+                    callback?.invoke(newPath)
+                }
+            } else {
+                runOnUiThread {
+                    renameForVisibility(oldPath, newPath, callback)
+                }
+            }
+        }
+        return
+    }
+
+    renameForVisibility(oldPath, newPath, callback)
+}
+
+private fun BaseSimpleActivity.renameForVisibility(oldPath: String, newPath: String, callback: ((newPath: String) -> Unit)?) {
     renameFile(oldPath, newPath, false) { success, useAndroid30Way ->
         if (!success) {
             runOnUiThread {
